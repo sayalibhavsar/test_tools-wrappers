@@ -18,7 +18,6 @@
 #
 
 lv_disks=""
-lv_total_size=0
 lv_disk_count=0;
 devices_to_use=""
 devices_list=""
@@ -137,9 +136,6 @@ validate_data
 seper=""
 for i in $devices_to_use; do
 	lv_disks=${i}${seper}${lv_disks}
-	size=`lsblk -b -d -n -o SIZE $i`
-	gb=`echo "$size/(1024*1024*1024)" | bc`
-	let "lv_total_size=$lv_total_size+$gb"
 	let "lv_disk_count=$lv_disk_count+1"
 	seper=" "
 	if [ $wipefs -eq 1 ]; then
@@ -149,7 +145,6 @@ done
 lvremove -f $lvm_vol/$lvm_grp
 vgremove -f $lvm_vol
 
-let "total_size=$lv_total_size-200"
 pvcreate -ff $lv_disks
 if [ $? -ne 0 ]; then
 	error_out "pvcreate -ff $lv_disks failed." $E_GENERAL
@@ -160,9 +155,19 @@ if [ $? -ne 0 ]; then
 	error_out "vgcreate $lvm_vol $lv_disks failed" $E_GENERAL
 fi
 sleep 60
-lvcreate -Zy -Wy --yes -i $lv_disk_count -L  ${total_size}G -n $lvm_vol $lvm_grp
+#
+# Use 100%FREE instead of a hand-computed size.  A striped LV's real
+# capacity is bounded by the smallest PV, not the sum of all of them,
+# so any fixed byte-count here (and the margin subtracted from it) is
+# a guess that breaks on some disk size/count combination.  100%FREE
+# asks LVM for whatever the stripe set can actually hold, on any
+# instance class.
+#
+lvcreate -Zy -Wy --yes -i $lv_disk_count -l 100%FREE -n $lvm_vol $lvm_grp
 if [ $? -ne 0 ]; then
-	error_out "lvcreate -Zy -Wy --yes -i $lv_disk_count -L  ${total_size}G -n $lvm_vol $lvm_grp failed." $E_GENERAL
+	vgremove -f $lvm_vol
+	pvremove -ff $lv_disks
+	error_out "lvcreate -Zy -Wy --yes -i $lv_disk_count -l 100%FREE -n $lvm_vol $lvm_grp failed." $E_GENERAL
 fi
 wipefs -f /dev/$lvm_vol/$lvm_grp
 exit $E_SUCCESS
